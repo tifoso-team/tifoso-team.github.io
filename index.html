@@ -164,6 +164,29 @@ table.t tr:last-child td{border-bottom:0}
  .fg{grid-template-columns:1fr}
  .pers{grid-template-columns:1fr}
 }
+.sec{padding:64px 0;border-top:1px solid #e4e2dd}
+.sec h2{font-size:clamp(28px,3.4vw,40px);margin:8px 0 10px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:24px}
+.tile{position:relative;border:0;padding:0;border-radius:8px;overflow:hidden;aspect-ratio:3/4;background:#ecebe7;text-align:left}
+.tile img{width:100%;height:100%;object-fit:cover;transition:transform .3s}
+.tile:hover img{transform:scale(1.03)}
+.tile span{position:absolute;left:12px;right:12px;bottom:12px;background:#fff;border-radius:8px;padding:10px 12px;font-weight:700;display:flex;justify-content:space-between}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
+.cmpc{border:1px solid #e4e2dd;border-radius:12px;padding:24px;background:#fff}
+.cmpc.dark{background:#111;color:#fff;border-color:#111}
+.cmpc ul{list-style:none;padding:0;margin:16px 0 0}
+.cmpc li{padding:9px 0;border-top:1px solid #e4e2dd;display:flex;justify-content:space-between;gap:12px;font-size:14px}
+.cmpc.dark li{border-color:#333}
+.how{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px}
+.how div{background:#f7f6f3;border-radius:12px;padding:22px}
+.how b.n{display:block;font-size:30px;letter-spacing:-.04em;margin-bottom:8px}
+.feat{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:24px}
+.feat div{border-top:2px solid #111;padding-top:14px}
+.revs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:24px}
+.revs blockquote{margin:0;border:1px solid #e4e2dd;border-radius:12px;padding:20px;background:#fff}
+.news{background:#111;color:#fff;border-radius:16px;padding:40px;display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:center}
+.news .in{background:#fff;color:#111;border-color:#fff;flex:1}
+@media (max-width:860px){.tiles,.feat{grid-template-columns:1fr 1fr}.cmp,.how,.revs,.news{grid-template-columns:1fr}.news{padding:26px}}
 .mnav{display:none;gap:8px;overflow-x:auto;padding:10px 18px;border-top:1px solid #eeedea}
 .mnav a{white-space:nowrap;text-decoration:none;font-size:13px;font-weight:600;border:1px solid #bdbdbd;border-radius:999px;padding:6px 12px}
 @media (max-width:860px){.mnav{display:flex}}
@@ -242,15 +265,17 @@ function seed(){
  const reviews=[
   {id:'RV-601',pid:'a14',email:'omar@gmail.com',name:'Omar Faruk',rating:5,text:'Great quality and true to size.',status:'Approved',t:daysAgo(8)},
   {id:'RV-602',pid:'lfc',email:'omar@gmail.com',name:'Omar Faruk',rating:4,text:'Love the design. Player Edition runs a little slim, size up.',status:'Pending',t:daysAgo(1)},
+  {id:'RV-604',pid:'bdh',email:'lena@gmail.com',name:'Lena Sarker',rating:5,text:'Proud to wear the Bangladesh home kit. The colours are spot on.',status:'Approved',t:daysAgo(6)},
+  {id:'RV-605',pid:'m07',email:'omar@gmail.com',name:'Omar Faruk',rating:5,text:'The Athens final shirt brings back memories. Printing was perfect.',status:'Approved',t:daysAgo(5)},
   {id:'RV-603',pid:'fcb',email:'lena@gmail.com',name:'Lena Sarker',rating:1,text:'Buy cheap jerseys at www.cheap-kits.example!!!',status:'Pending',t:daysAgo(0,8)},
  ];
  const refunds=[{id:'RF-118',order:'TF-10391',ticket:'TK-2039',amount:75,reason:'Badge peeling after first wash',status:'Waiting for approval',requestedBy:'Tania Khan (Moderator)',decidedBy:'',t:daysAgo(1,10)}];
  const log=[{t:daysAgo(1,10),who:'Tania Khan',role:'Moderator',act:'Requested refund',det:'RF-118 · TF-10391 · $75.00'},
   {t:daysAgo(2,18),who:'Tania Khan',role:'Moderator',act:'Replied to ticket',det:'TK-2039'},
   {t:daysAgo(4,12),who:'Tania Khan',role:'Moderator',act:'Marked order Shipped',det:'TF-10479 · PTH8812034'}];
- return {v:3,inv,users,staff,orders,payments,tickets,reviews,refunds,log,seq:{order:10483,ticket:2042,refund:119,pay:5532,review:604}};
+ return {v:3,inv,users,staff,orders,payments,tickets,reviews,refunds,log,seq:{order:10483,ticket:2042,refund:119,pay:5532,review:606}};
 }
-const KEY='tifoso_store_v3', SKEY='tifoso_session_v3';
+const KEY='tifoso_store_v4', SKEY='tifoso_session_v3';
 function load(k,f){try{const v=localStorage.getItem(k);return v?JSON.parse(v):f()}catch(e){return f()}}
 let DB=load(KEY,seed);
 let S=load(SKEY,()=>({cart:[],customer:null,staff:null}));
@@ -317,13 +342,26 @@ function viewHome(q){
  if(F.sort==='high')list=[...list].sort((a,b)=>fromPrice(b)-fromPrice(a));
  const cols=['All','Clubs','National teams','Retro','Sale'];
  const cards=list.map(card).join('');
- const hero=`<section class="hero"><div class="wrap"><div><span class="eyebrow">New season · In stock now</span><h1>Wear your club.<br>Print your name.</h1><p class="muted" style="max-width:460px;font-size:16px">Club, national team and retro jerseys in Fan and Player Edition, with name and number printing checked by hand.</p><div style="display:flex;gap:10px;margin-top:22px;flex-wrap:wrap"><a class="btn" href="#/product/lfc">Shop the Liverpool kit</a><button class="btn ghost" data-a="scrollShop">Browse all jerseys</button></div></div><img src="${IMG('lfc-front')}" alt="Liverpool black and maroon jersey on a hanger"></div></section>`;
- return layout(`${hero}<div class="wrap" id="shop"><div class="bar"><div class="chips" role="group" aria-label="Collection">${cols.map(c=>`<button class="chip ${F.col===c?(c==='Sale'?'saleon':'on'):''}" data-a="setCol" data-v="${c}">${c}</button>`).join('')}</div>
+ const hero=`<section class="hero"><div class="wrap"><div><span class="eyebrow">New season · In stock now</span><h1>Wear your club.<br>Print your name.</h1><p class="muted" style="max-width:460px;font-size:16px">Club, national team and retro jerseys in Fan and Player Edition, with name and number printing checked by hand.</p><div style="display:flex;gap:10px;margin-top:22px;flex-wrap:wrap"><a class="btn" href="#/product/lfc">Shop the Liverpool kit</a><button class="btn ghost" data-a="scrollShop">Browse all jerseys</button></div><div style="display:flex;gap:28px;margin-top:28px;flex-wrap:wrap"><div><b style="font-size:24px">${PRODUCTS.filter(p=>DB.inv[p.id].active).length}</b><div class="small muted">Jerseys in stock</div></div><div><b style="font-size:24px">2</b><div class="small muted">Versions: Fan &amp; Player</div></div><div><b style="font-size:24px">24h</b><div class="small muted">Support reply time</div></div></div></div><img src="${IMG('lfc-front')}" alt="Liverpool black and maroon jersey on a hanger"></div></section>`;
+ const tiles=[['Clubs','fcb-front'],['National teams','bd-home-front'],['Retro','acm06-front'],['Sale','mu-blue-front']].map(([c,im])=>`<button class="tile" data-a="setCol" data-v="${c}" data-scroll="1"><img src="${IMG(im)}" alt="" loading="lazy"><span>${c}<em style="font-style:normal;font-weight:400">${c==='Sale'?PRODUCTS.filter(p=>DB.inv[p.id].active&&onSale(p)).length:PRODUCTS.filter(p=>DB.inv[p.id].active&&p.col===c).length} →</em></span></button>`).join('');
+ const collections=`<section class="wrap" style="padding:56px 28px 8px"><span class="eyebrow">Shop by collection</span><h2 style="font-size:clamp(28px,3.4vw,40px);margin-top:8px">Find your shirt</h2><div class="tiles">${tiles}</div></section>`;
+ const revs=DB.reviews.filter(r=>r.status==='Approved').slice(-3).reverse();
+ const extra=`
+ <section class="sec"><div class="wrap"><span class="eyebrow">Fan or Player Edition?</span><h2>Two versions of every kit</h2><p class="muted" style="max-width:560px;margin:0">Same design, different build. Pick the fit you like; you choose the version on each jersey's page.</p>
+ <div class="cmp"><div class="cmpc"><h3 style="font-size:24px">Fan</h3><div class="muted small">For everyday wear</div><div style="font-size:30px;font-weight:800;margin-top:12px">$89</div><ul><li><span>Fit</span><b>Regular, relaxed</b></li><li><span>Fabric</span><b>Soft breathable knit</b></li><li><span>Badges</span><b>Embroidered</b></li><li><span>Sizing</span><b>True to size</b></li></ul></div>
+ <div class="cmpc dark"><h3 style="font-size:24px">Player Edition</h3><div class="small" style="color:#bdbdbd">As worn on the pitch</div><div style="font-size:30px;font-weight:800;margin-top:12px">$129</div><ul><li><span>Fit</span><b>Slim, athletic</b></li><li><span>Fabric</span><b>Lightweight mesh</b></li><li><span>Badges</span><b>Heat-pressed</b></li><li><span>Sizing</span><b>Size up if unsure</b></li></ul></div></div></div></section>
+ <section class="sec"><div class="wrap"><span class="eyebrow">Personalisation</span><h2>Your name on the back, in three steps</h2>
+ <div class="how"><div><b class="n">01</b><b>Choose your jersey</b><p class="muted small" style="margin:6px 0 0">Pick the version and your size. Sold-out sizes are greyed out.</p></div><div><b class="n">02</b><b>Type a name and number</b><p class="muted small" style="margin:6px 0 0">Up to 12 letters and a number from 1 to 99. You see a live preview before you buy.</p></div><div><b class="n">03</b><b>We print and check it</b><p class="muted small" style="margin:6px 0 0">Printed in 1–2 days, checked by hand, then shipped with a tracking number.</p></div></div>
+ <div style="margin-top:22px"><a class="btn" href="#/product/sky">Try it on the Argentina × Messi jersey</a></div></div></section>
+ ${revs.length?`<section class="sec"><div class="wrap"><span class="eyebrow">Reviews</span><h2>What fans say</h2><div class="revs">${revs.map(r=>`<blockquote><div class="stars">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</div><p style="margin:10px 0">${esc(r.text)}</p><div class="small muted"><b style="color:#111">${esc(r.name)}</b> · <a href="#/product/${r.pid}">${esc(PBY[r.pid].title)}</a></div></blockquote>`).join('')}</div></div></section>`:''}
+ <section class="sec"><div class="wrap"><span class="eyebrow">Why TIFOSO</span><h2>Bought with confidence</h2><div class="feat"><div><b>Real photos</b><p class="muted small">Every jersey is photographed as it ships: front, back and close-up.</p></div><div><b>Checked by hand</b><p class="muted small">Badges, stitching and printing are checked before dispatch.</p></div><div><b>Fast delivery</b><p class="muted small">2–4 days across Bangladesh, free over $150. Track every order.</p></div><div><b>Easy payment</b><p class="muted small">Card, bKash or cash on delivery. 30-day returns on unprinted items.</p></div></div></div></section>
+ <section class="wrap" style="padding:8px 28px 64px"><form class="news" data-f="subscribe" novalidate><div><span class="eyebrow" style="color:#bdbdbd">Newsletter</span><h2 style="font-size:30px;margin-top:8px">New kits first</h2><p style="color:#d6d6d6;margin:8px 0 0">Get an email when new season kits and restocks land. No spam.</p></div><div><div style="display:flex;gap:8px;flex-wrap:wrap"><input class="in" type="email" placeholder="you@example.com" aria-label="Email for newsletter" data-form="nl" data-k="email" value="${esc(fv('nl','email'))}"><button class="btn ghost" type="submit">Subscribe</button></div>${U.errs.nl&&U.errs.nl.email?`<div class="err" style="color:#ff9c94">${esc(U.errs.nl.email)}</div>`:''}${U.subscribed?'<div class="small" style="margin-top:8px;color:#9fe0b0">Subscribed. Thanks!</div>':''}</div></form></section>`;
+ return layout(`${hero}${collections}<div class="wrap" id="shop"><div class="bar"><div class="chips" role="group" aria-label="Collection">${cols.map(c=>`<button class="chip ${F.col===c?(c==='Sale'?'saleon':'on'):''}" data-a="setCol" data-v="${c}">${c}</button>`).join('')}</div>
  <div class="tools"><input class="in" type="search" placeholder="Search team or jersey" aria-label="Search" data-live="search" value="${esc(F.q)}">
  <select class="sel" aria-label="Kit type" data-change="kit">${['All','Home','Away','Special edition'].map(k=>`<option ${F.kit===k?'selected':''} value="${k}">${k==='All'?'All kit types':k}</option>`).join('')}</select>
  <select class="sel" aria-label="Sort" data-change="sort"><option value="new" ${F.sort==='new'?'selected':''}>Newest</option><option value="low" ${F.sort==='low'?'selected':''}>Price: low to high</option><option value="high" ${F.sort==='high'?'selected':''}>Price: high to low</option></select></div></div>
  <p class="small muted" style="margin:0 0 16px">${list.length} jersey${list.length===1?'':'s'}</p>
- ${list.length?`<div class="grid">${cards}</div>`:`<div class="empty"><h3>No jerseys match</h3><p class="muted">Try another collection or clear the search.</p><button class="btn ghost" data-a="clearFilters">Clear filters</button></div>`}</div>`, F.col==='All'?'All jerseys':F.col);
+ ${list.length?`<div class="grid">${cards}</div>`:`<div class="empty"><h3>No jerseys match</h3><p class="muted">Try another collection or clear the search.</p><button class="btn ghost" data-a="clearFilters">Clear filters</button></div>`}</div>${extra}`, F.col==='All'?'All jerseys':F.col);
 }
 function card(p){
  const sale=onSale(p);const eds=editions(p);
@@ -449,8 +487,8 @@ function viewStaffLogin(){
  return `<div class="login"><div class="box"><a class="logo" href="#/">TIFOSO</a> <span class="small muted" style="font-weight:600;letter-spacing:.08em">STAFF</span>
  <h1 style="font-size:26px;margin:18px 0 6px">${step2?'Enter your code':'Staff sign-in'}</h1><p class="small muted" style="margin:0 0 18px">${step2?`Step 2 of 2 · Enter the 6-digit code from your authenticator app for ${esc(U.pending2fa)}.`:'Step 1 of 2 · For Admin, Moderator, Accountant and Auditor.'}</p>
  ${step2?`<form data-f="staff2fa" novalidate><label class="f">6-digit code<input class="in" inputmode="numeric" maxlength="6" data-form="${F}" data-k="code" value="${esc(fv(F,'code'))}" autocomplete="one-time-code">${errOf(F,'code')}</label><button class="btn block" style="margin-top:14px" type="submit">Verify and continue</button></form><button class="link small" style="margin-top:12px" data-a="staffBack">Use another account</button><p class="small muted">Test code: 246810</p>`:
- `<form data-f="staffLogin" novalidate><div style="display:grid;gap:14px"><label class="f">Work email<input class="in" type="email" data-form="${F}" data-k="email" value="${esc(fv(F,'email'))}" autocomplete="username">${errOf(F,'email')}</label><label class="f">Password<input class="in" type="password" data-form="${F}" data-k="pw" value="${esc(fv(F,'pw'))}" autocomplete="current-password">${errOf(F,'pw')}</label>${errOf(F,'_')}<button class="btn block" type="submit">Continue</button></div></form>
- <details style="margin-top:18px" class="small"><summary style="cursor:pointer;font-weight:600">Test staff accounts</summary><div style="display:grid;gap:6px;margin-top:10px">${DB.staff.filter(s=>['admin@tifoso.store','moderator@tifoso.store','accountant@tifoso.store','auditor@tifoso.store'].includes(s.email)).map(s=>`<button class="btn ghost sm" style="justify-content:space-between" data-a="fillStaff" data-v="${s.email}"><span>${s.role}</span><span class="muted">${s.email}</span></button>`).join('')}</div></details>`}
+ `<form data-f="staffLogin" autocomplete="off" novalidate><div style="display:grid;gap:14px"><label class="f">Work email<input class="in" type="text" inputmode="email" name="tifoso-staff-id" data-form="${F}" data-k="email" value="${esc(fv(F,'email'))}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="name@tifoso.store">${errOf(F,'email')}</label><label class="f">Password<input class="in" type="password" name="tifoso-staff-key" data-form="${F}" data-k="pw" value="${esc(fv(F,'pw'))}" autocomplete="new-password">${errOf(F,'pw')}</label>${errOf(F,'_')}<button class="btn block" type="submit">Continue</button></div></form>
+ <details open style="margin-top:18px" class="small"><summary style="cursor:pointer;font-weight:600">Test staff accounts (one click fills the form)</summary><div style="display:grid;gap:6px;margin-top:10px">${DB.staff.filter(s=>['admin@tifoso.store','moderator@tifoso.store','accountant@tifoso.store','auditor@tifoso.store'].includes(s.email)).map(s=>`<button class="btn ghost sm" style="justify-content:space-between" data-a="fillStaff" data-v="${s.email}"><span>${s.role}</span><span class="muted">${s.email}</span></button>`).join('')}</div></details>`}
  <p class="small" style="margin-top:18px"><a href="#/">← Back to the store</a></p></div></div>`;
 }
 function viewPanel(sec){
@@ -549,7 +587,7 @@ function rerender(){render.keepY=true;save();render()}
 /* ============ ACTIONS ============ */
 const A={
  scrollShop(){const e=document.getElementById('shop');if(e)e.scrollIntoView({behavior:'smooth'})},
- setCol(d){U.filter.col=d.v;U.homeKeep=true;if(route().q.col){history.replaceState(null,'','#/');}rerender()},
+ setCol(d){U.filter.col=d.v;U.homeKeep=true;if(route().q.col){history.replaceState(null,'','#/');}rerender();if(d.scroll){const e=document.getElementById('shop');if(e)e.scrollIntoView({behavior:'smooth'})}},
  clearFilters(){U.filter={col:'All',kit:'All',sort:'new',q:''};U.homeKeep=true;history.replaceState(null,'','#/');rerender()},
  pdImg(d){U.pd[d.id].img=+d.v;rerender()},
  pdEd(d){U.pd[d.id].ed=d.v;U.pd[d.id].err='';rerender()},
@@ -575,7 +613,7 @@ const A={
  openReview(d){U.reviewing={o:d.o,i:+d.i};U.forms.rv={rating:0,text:''};U.errs.rv={};rerender()},
  cancelReview(){U.reviewing=null;rerender()},
  setRating(d){U.forms.rv.rating=+d.v;rerender()},
- fillStaff(d){const pw={'admin@tifoso.store':'Admin@1234','moderator@tifoso.store':'Mod@1234','accountant@tifoso.store':'Acc@1234','auditor@tifoso.store':'Aud@1234'}[d.v];U.forms.st={email:d.v,pw};rerender()},
+ fillStaff(d){const pw={'admin@tifoso.store':'Admin@1234','moderator@tifoso.store':'Mod@1234','accountant@tifoso.store':'Acc@1234','auditor@tifoso.store':'Aud@1234'}[d.v];U.forms.st={email:d.v,pw};U.errs.st={};rerender()},
  staffBack(){U.staffStep=1;U.pending2fa=null;U.forms.st={};rerender()},
  staffOut(){logAct('Signed out','');S.staff=null;U.open={};U.orderFilter='All';U.ticketFilter='Open';U.staffStep=1;U.forms.st={};save();go('#/staff')},
  panelGo(d){go('#/panel/'+d.v)},
@@ -603,6 +641,8 @@ const A={
  resetData(){const s=S.staff;DB=seed();S={cart:[],customer:null,staff:s};U.open={};toast('Sample data restored');rerender()},
 };
 const FORMS={
+ subscribe(){const v=U.forms.nl||{},e={};const em=(v.email||'').trim().toLowerCase();if(!EMAIL.test(em))e.email='Enter a valid email.';U.errs.nl=e;if(e.email){U.subscribed=false;rerender();return}
+  DB.subscribers=DB.subscribers||[];if(!DB.subscribers.includes(em))DB.subscribers.push(em);U.forms.nl={};U.subscribed=true;toast('Subscribed to new kit alerts');rerender()},
  placeOrder(f){const F='co',v=U.forms[F],e={};
   if(!EMAIL.test(v.email||''))e.email='Enter a valid email.';
   if(!/^[A-Za-z][A-Za-z .'-]{1,59}$/.test((v.name||'').trim()))e.name='Enter your full name (letters only).';
