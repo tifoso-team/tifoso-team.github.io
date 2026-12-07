@@ -513,10 +513,18 @@ const PHONE=(v)=>/^\+?\d{10,15}$/.test(String(v||'').replace(/[\s-]/g,''));
 const STRONG=(v)=>v&&v.length>=8&&/[A-Za-z]/.test(v)&&/\d/.test(v);
 
 /* ============ ROUTER ============ */
-function route(){const h=location.hash.replace(/^#\/?/,'');const [path,qs]=h.split('?');const parts=path.split('/').filter(Boolean).map(decodeURIComponent);const q=Object.fromEntries(new URLSearchParams(qs||''));return {parts,q}}
-function go(h){if(location.hash!==h)history.pushState(null,'',h);render.fresh=true;render();window.scrollTo(0,0)}
-window.addEventListener('popstate',()=>{render.fresh=true;render()});
-window.addEventListener('hashchange',()=>{render.fresh=true;render();window.scrollTo(0,0)});
+let CUR=location.hash;
+function curHash(){return CUR||location.hash}
+function route(){const h=curHash().replace(/^#\/?/,'');const [path,qs]=h.split('?');const parts=path.split('/').filter(Boolean).map(decodeURIComponent);const q=Object.fromEntries(new URLSearchParams(qs||''));return {parts,q}}
+function go(h){
+ CUR=h;
+ try{if(location.hash!==h)history.pushState(null,'',h)}catch(e){}
+ render.fresh=true;render();window.scrollTo(0,0);
+ /* Some phone browsers (in-app browsers) ignore pushState: fall back to a normal hash change */
+ setTimeout(()=>{if(CUR===h&&decodeURI(location.hash)!==decodeURI(h)){location.hash=h}},0);
+}
+window.addEventListener('popstate',()=>{CUR=location.hash;render.fresh=true;render()});
+window.addEventListener('hashchange',()=>{if(decodeURI(location.hash)===decodeURI(CUR)&&render.lastHash===CUR)return;CUR=location.hash;render.fresh=true;render();window.scrollTo(0,0)});
 
 /* ============ ICONS ============ */
 const sv=(p,f='none')=>`<svg viewBox="0 0 24 24" fill="${f}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
@@ -980,7 +988,7 @@ function pStaff(s){
 /* ============ RENDER ============ */
 function render(){
  const {parts,q}=route();
- const fresh=!!render.fresh||location.hash!==render.lastHash;render.fresh=false;render.lastHash=location.hash;
+ const fresh=!!render.fresh||curHash()!==render.lastHash;render.fresh=false;render.lastHash=curHash();
  const p0=parts[0]||'';let html;
  if(p0!=='panel')U.psq='';
  if(p0!=='checkout')U.justPlaced=null;
@@ -1035,7 +1043,7 @@ const A={
  cartRemove(d){const x=S.cart.splice(+d.i,1)[0];toast('Removed '+pby(x.pid).title);rerender()},
  removeCode(){U.applied=null;U.forms.co.code='';rerender()},
  doneConfirm(){U.justPlaced=null},
- authTab(d){U.authTab=d.v;U.errs={};U.reset=null;history.replaceState(null,'','#/account');render.lastHash=location.hash;rerender()},
+ authTab(d){U.authTab=d.v;U.errs={};U.reset=null;CUR='#/account';try{history.replaceState(null,'','#/account')}catch(e){}render.lastHash=CUR;rerender()},
  signOut(){S.customer=null;U.open={};U.ticketOpen=false;U.reviewing=null;U.forms={};U.applied=null;toast('Signed out');go('#/')},
  toggle(d){U.open[d.v]=!U.open[d.v];rerender()},
  openTicket(d){U.ticketOpen=true;U.forms.tk={order:d.o||'',type:d.type||'Sizing',text:''};U.errs.tk={};const want=d.type==='Return'?'returns':'support';if(route().parts[1]!==want){go('#/account/'+want)}else rerender();setTimeout(()=>{const t=document.querySelector('[data-form="tk"][data-k="text"]');if(t){t.scrollIntoView({block:'center'});t.focus()}},40)},
