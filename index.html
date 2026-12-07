@@ -371,6 +371,7 @@ table.t tr:last-child td{border-bottom:0}
 <body>
 <div id="app"></div>
 <div id="toast" class="toast" role="status" hidden></div>
+<script>window.TIFOSO_CLOUD={"url": "https://dybhstbwpmzmhdiupwdn.supabase.co", "key": "sb_publishable_NMrgxUnfvZnHR7QP-n6xJQ_iyf6WL9-"}</script>
 <script>
 /* ============ DATA ============ */
 const IMG=(n)=>n.includes('.')?n:n+'.jpg';
@@ -471,10 +472,14 @@ function seed(){
 }
 const KEY='tifoso_store_v5',SKEY='tifoso_session_v5';
 function load(k,f){try{const v=localStorage.getItem(k);return v?JSON.parse(v):f()}catch(e){return f()}}
-let DB=load(KEY,seed);
-let S=load(SKEY,()=>({cart:[],customer:null,staff:null,wish:[]}));
-function save(){try{localStorage.setItem(KEY,JSON.stringify(DB));localStorage.setItem(SKEY,JSON.stringify(S))}catch(e){}}
-save();
+// Live database connection (Supabase). Leave url empty to run on this device only.
+const CLOUD=window.TIFOSO_CLOUD||{url:'',key:''};
+let REMOTE=!!(CLOUD.url&&CLOUD.key)&&!/[?&]offline\b/.test(location.search);
+function emptyDB(){return {v:5,products:[],inv:{},users:[],staff:[],orders:[],payments:[],tickets:[],reviews:[],refunds:[],log:[],subscribers:[],seq:{order:10483,ticket:2042,refund:119,pay:5532,review:607,product:1}}}
+let DB=REMOTE?emptyDB():load(KEY,seed);
+let S=load(REMOTE?SKEY+'_cloud':SKEY,()=>({cart:[],customer:null,staff:null,wish:[]}));
+function save(){try{if(REMOTE){localStorage.setItem(SKEY+'_cloud',JSON.stringify(S));Cloud.push()}else{localStorage.setItem(KEY,JSON.stringify(DB));localStorage.setItem(SKEY,JSON.stringify(S))}}catch(e){}}
+if(!REMOTE)save();
 const U={pd:{},forms:{},errs:{},open:{},authTab:'signin',staffStep:1,pending2fa:null,shop:null,orderFilter:'All',ticketFilter:'Open',justPlaced:null,rep:'30 days',psq:''};
 
 /* ============ HELPERS ============ */
@@ -636,6 +641,689 @@ function viewShop(q,fresh){
  <div class="sorter"><button class="btn ghost sm fbtn" data-a="shopFilters">${F.fopen?'Hide filters':'Filters'}</button><div class="toggle" role="group" aria-label="Version">${['Fan','Player Edition'].map(e=>`<button class="${F.ed===e?'on':''}" data-a="shopEd" data-v="${e}" aria-pressed="${F.ed===e}">${e}</button>`).join('')}</div><span class="small muted">Sort</span><select class="sel" aria-label="Sort" data-change="shopSort">${[['new','Newest'],['low','Price: low to high'],['high','Price: high to low'],['az','Name: A to Z']].map(([v,l])=>`<option value="${v}" ${F.sort===v?'selected':''}>${l}</option>`).join('')}</select></div></div>
  <div class="shop">${side}<div>${F.q.trim()?`<div class="note" style="margin-bottom:16px;display:flex;justify-content:space-between;gap:10px;align-items:center"><span>Searching for <b>${esc(F.q.trim())}</b></span><button class="link small" data-a="shopClear" data-v="q">Clear search</button></div>`:''}
  ${list.length?`<div class="grid">${list.map(p=>card(p,{ed:F.ed})).join('')}</div>`:`<div class="empty"><h3>No jerseys match</h3><p class="muted">Try removing a filter or clearing the search.</p><button class="btn ghost" data-a="shopClear" data-v="all">Clear all filters</button></div>`}</div></div></div>`,active);
+}
+
+/* TIFOSO Store Management System
+   cloud.js: Connection to the live database (Supabase / PostgreSQL).
+
+   How it works
+   - When the page opens, api_load returns everything the signed-in person
+     is allowed to see. The page keeps that copy in DB so pages draw fast.
+   - Every time the page saves, the changes since the last load are sent to
+     api_sync. The server checks each change against the person's role.
+   - Sign-in, sign-up, checkout, order tracking, the contact form and staff
+     sign-in call their own server functions (see database/supabase_setup.sql).
+   - Every 20 seconds (while the page is in use) the page asks for the latest
+     data, so changes made on another phone or laptop appear here too.
+   - If the database cannot be reached, the store falls back to demo data
+     saved on this device and shows a message at the bottom of the page. */
+
+/* ============ CLOUD DATABASE ============ */
+const COLLS = ["products", "users", "staff", "orders", "tickets", "reviews", "refunds"];
+
+const Cloud = {
+  snap: null, // what the server last sent us, to find changes
+  jobs: 0, // server calls still running
+  chain: Promise.resolve(),
+  held: false, // a redraw is waiting because the user is typing
+  loaded: false,
+
+  // Call a server function: POST https://<project>.supabase.co/rest/v1/rpc/<fn>
+  async rpc(fn, args) {
+    const headers = { "Content-Type": "application/json", apikey: CLOUD.key };
+    if (/^eyJ/.test(CLOUD.key)) headers.Authorization = "Bearer " + CLOUD.key; // older "anon" keys
+    let res;
+    try {
+      res = await fetch(CLOUD.url.replace(/\/+$/, "") + "/rest/v1/rpc/" + fn, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(args || {}),
+      });
+    } catch (e) {
+      const err = new Error("Cannot reach the store right now. Check your internet connection and try again.");
+      err.net = true;
+      err.field = "_";
+      throw err;
+    }
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch (e) {}
+    if (!res.ok) {
+      const err = new Error((data && data.message) || "Something went wrong. Please try again.");
+      err.field = (data && data.hint) || "_"; // which form field the message belongs to
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  },
+
+  keyOf(coll, x) {
+    return coll === "users" || coll === "staff" ? x.email : x.id;
+  },
+
+  // Remember the data as the server sent it
+  snapshot() {
+    const s = { inv: {} };
+    for (const c of COLLS) {
+      s[c] = {};
+      for (const x of DB[c]) s[c][Cloud.keyOf(c, x)] = JSON.stringify(x);
+    }
+    for (const k in DB.inv) s.inv[k] = JSON.stringify(DB.inv[k]);
+    s.log = new Set(DB.log.map((l) => JSON.stringify(l)));
+    Cloud.snap = s;
+  },
+
+  // Find what changed on this page since the snapshot
+  diff() {
+    if (!Cloud.snap) return null;
+    const ch = {};
+    let n = 0;
+    const add = (c, o) => {
+      (ch[c] || (ch[c] = [])).push(o);
+      n++;
+    };
+    for (const c of COLLS)
+      for (const x of DB[c]) {
+        const k = Cloud.keyOf(c, x);
+        const old = Cloud.snap[c][k];
+        const cur = JSON.stringify(x);
+        if (old === undefined) add(c, { op: "new", v: x });
+        else if (old !== cur) add(c, { op: "put", v: x, old: JSON.parse(old) });
+      }
+    for (const k in DB.inv) {
+      const old = Cloud.snap.inv[k];
+      const cur = JSON.stringify(DB.inv[k]);
+      if (old === undefined) add("inv", { op: "new", id: k, v: DB.inv[k] });
+      else if (old !== cur) add("inv", { op: "put", id: k, v: DB.inv[k], old: JSON.parse(old) });
+    }
+    for (const l of [...DB.log].reverse()) if (!Cloud.snap.log.has(JSON.stringify(l))) add("log", { op: "new", v: l });
+    return n ? ch : null;
+  },
+
+  // Run server calls one after another so changes arrive in order.
+  // When the last one finishes, fetch the latest data.
+  queue(fn) {
+    Cloud.jobs++;
+    const p = Cloud.chain
+      .then(fn)
+      .catch((err) => toast(err.message))
+      .finally(() => {
+        if (--Cloud.jobs === 0) Cloud.refresh();
+      });
+    Cloud.chain = p;
+    return p;
+  },
+
+  // Called by save(): send the changes to api_sync
+  push() {
+    const ch = Cloud.diff();
+    if (!ch) return;
+    const token = S.token || null;
+    const staffToken = S.stoken || null;
+    Cloud.snapshot();
+    Cloud.queue(async () => {
+      const r = await Cloud.rpc("api_sync", { p_token: token, p_staff: staffToken, p_changes: ch });
+      if (r && r.denied && r.denied.length) toast("Some changes were not saved: your account is not allowed to make them.");
+    });
+  },
+
+  // Put fresh server data into DB and check the sessions are still valid
+  apply(d) {
+    const prevCustomer = S.customer;
+    const prevStaff = S.staff;
+    d.seq = Cloud.seqOf(d);
+    delete d.me;
+    const who = Cloud.me || {};
+    DB = d;
+    if (S.customer && who.customer !== S.customer) {
+      S.customer = null;
+      S.token = null;
+      if (prevCustomer) toast("Please sign in again.");
+    }
+    if (S.staff && who.staff !== S.staff) {
+      S.staff = null;
+      S.stoken = null;
+      if (prevStaff && location.hash.startsWith("#/panel")) toast("Your staff session ended. Please sign in again.");
+    }
+    Cloud.snapshot();
+    Cloud.loaded = true;
+    try {
+      localStorage.setItem(SKEY + "_cloud", JSON.stringify(S));
+    } catch (e) {}
+  },
+
+  // Next free numbers for new tickets, refunds and so on
+  seqOf(d) {
+    const top = (arr, pre, def) => Math.max(def, ...arr.map((x) => +String(x.id || "").replace(pre, "") || 0)) + 1;
+    return {
+      order: top(d.orders, "TF-", 10482),
+      ticket: top(d.tickets, "TK-", 2041),
+      refund: top(d.refunds, "RF-", 118),
+      pay: top(d.payments, "PY-", 5531),
+      review: top(d.reviews, "RV-", 606),
+      product: 1 + d.products.filter((p) => /^np\d+$/.test(p.id)).length,
+    };
+  },
+
+  // Ask the server for everything this person may see. Returns true if anything changed.
+  async load() {
+    const d = await Cloud.rpc("api_load", { p_token: S.token || null, p_staff: S.stoken || null, p_orders: S.mine || [] });
+    Cloud.me = d.me;
+    const before = JSON.stringify(DB);
+    Cloud.apply(d);
+    const now = { ...DB };
+    delete now.seq;
+    const old = JSON.parse(before || "{}");
+    delete old.seq;
+    return JSON.stringify(now) !== JSON.stringify(old);
+  },
+
+  // Fetch the latest data and redraw if another device changed something
+  async refresh() {
+    if (!REMOTE || Cloud.jobs) return;
+    try {
+      const changed = await Cloud.load();
+      if (changed) Cloud.redraw();
+    } catch (e) {}
+  },
+
+  // Do not redraw while the user is typing; wait until they leave the field
+  redraw() {
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest("#app")) {
+      Cloud.held = true;
+      return;
+    }
+    Cloud.held = false;
+    render.keepY = true;
+    render();
+  },
+
+  // Check for changes every 20 seconds while the page is open and in use
+  // (stops after 5 idle minutes to save data)
+  start() {
+    let last = Date.now();
+    ["pointerdown", "keydown", "scroll"].forEach((ev) =>
+      addEventListener(
+        ev,
+        () => {
+          const wasIdle = Date.now() - last > 300000;
+          last = Date.now();
+          if (wasIdle) Cloud.refresh();
+        },
+        { passive: true }
+      )
+    );
+    setInterval(() => {
+      if (document.visibilityState === "visible" && Date.now() - last < 300000) Cloud.refresh();
+    }, 20000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") Cloud.refresh();
+    });
+    document.addEventListener("focusout", () =>
+      setTimeout(() => {
+        if (Cloud.held) Cloud.redraw();
+      }, 50)
+    );
+  },
+};
+
+function offlineBanner(msg) {
+  let b = document.getElementById("offline");
+  if (!b) {
+    b = document.createElement("div");
+    b.id = "offline";
+    b.style.cssText =
+      "position:fixed;left:0;right:0;bottom:0;z-index:999;background:#111;color:#fff;font:500 13px/1.4 Inter,system-ui,sans-serif;padding:10px 16px;text-align:center";
+    document.body.appendChild(b);
+  }
+  b.textContent = msg;
+}
+
+// Start the store: load from the database, or fall back to demo data on this device
+async function boot() {
+  if (!REMOTE) {
+    render();
+    return;
+  }
+  const app = document.getElementById("app");
+  if (app)
+    app.innerHTML =
+      '<div style="min-height:70vh;display:grid;place-items:center;font:600 15px Inter,system-ui,sans-serif;color:#666">Loading the store…</div>';
+  try {
+    await Cloud.load();
+    if (S.wish && S.wish.length && me()) mergeWish(me());
+    render();
+    Cloud.start();
+  } catch (e) {
+    REMOTE = false;
+    DB = load(KEY, seed);
+    render();
+    offlineBanner(
+      "The live database could not be reached, so this is offline demo data. Changes stay on this device. Refresh to try again."
+    );
+  }
+}
+
+// Call the server for a form. Shows "Please wait…" and puts any error message under the right field.
+async function serverCall(F, fn, args) {
+  if (U.wait) return null;
+  U.wait = F;
+  const btn = document.activeElement;
+  const isBtn = btn && btn.tagName === "BUTTON";
+  if (isBtn) {
+    btn.disabled = true;
+    btn.dataset.txt = btn.textContent;
+    btn.textContent = "Please wait…";
+  }
+  try {
+    return await Cloud.rpc(fn, args);
+  } catch (err) {
+    U.errs[F] = U.errs[F] || {};
+    U.errs[F][err.field && err.field !== "_" ? err.field : "_"] = err.message;
+    return null;
+  } finally {
+    U.wait = null;
+    if (isBtn) {
+      btn.disabled = false;
+      if (btn.dataset.txt) btn.textContent = btn.dataset.txt;
+    }
+  }
+}
+const formValues = (F) => U.forms[F] || {};
+
+/* ============ FORMS THAT TALK TO THE SERVER ============
+   These replace the device-only versions in app.js when the live database is on. */
+const RFORMS = {
+  async subscribe() {
+    const v = formValues("nl"), e = {};
+    const em = (v.email || "").trim().toLowerCase();
+    if (!EMAIL.test(em)) e.email = "Enter a valid email.";
+    U.errs.nl = e;
+    if (e.email) {
+      U.subscribed = false;
+      rerender();
+      return;
+    }
+    const r = await serverCall("nl", "api_subscribe", { p_email: em });
+    if (!r) return rerender();
+    U.forms.nl = {};
+    U.subscribed = true;
+    toast("Subscribed to new kit alerts");
+    rerender();
+  },
+
+  // Checkout: the server re-checks stock and works out prices, discount, shipping and total
+  async placeOrder() {
+    const F = "co", v = U.forms[F], e = {};
+    if (!EMAIL.test((v.email || "").trim())) e.email = "Enter a valid email.";
+    if (!NAME.test((v.first || "").trim())) e.first = "Enter your first name.";
+    if (!NAME.test((v.last || "").trim())) e.last = "Enter your last name.";
+    if ((v.line || "").trim().length < 5) e.line = "Enter your full address.";
+    if ((v.city || "").trim().length < 2) e.city = "Enter your city.";
+    if (!/^[A-Za-z0-9 -]{3,10}$/.test((v.post || "").trim())) e.post = "Enter a valid postal code.";
+    if (!PHONE(v.phone)) e.phone = "Enter a valid phone number (10–15 digits).";
+    for (const x of S.cart) {
+      const st = DB.inv[x.pid].stock[x.size];
+      if (st < x.qty) e._ = `${pby(x.pid).title} size ${x.size} has only ${st} left. Update your bag.`;
+    }
+    U.errs[F] = e;
+    const showFirstError = () => {
+      const first = document.querySelector(".err");
+      if (first) first.scrollIntoView({ block: "center" });
+    };
+    if (Object.keys(e).length) {
+      rerender();
+      showFirstError();
+      return;
+    }
+    const email = v.email.trim().toLowerCase();
+    const r = await serverCall(F, "api_place_order", {
+      p_token: S.token || null,
+      p: {
+        email,
+        first: v.first.trim(),
+        last: v.last.trim(),
+        line: v.line.trim(),
+        city: v.city.trim(),
+        post: v.post.trim(),
+        country: v.country,
+        phone: v.phone.trim(),
+        ship: v.ship,
+        pay: v.pay,
+        code: U.applied || "",
+        items: S.cart.map((x) => ({ pid: x.pid, ed: x.ed, size: x.size, name: x.name, num: x.num, qty: x.qty })),
+      },
+    });
+    if (!r) {
+      rerender();
+      showFirstError();
+      Cloud.refresh();
+      return;
+    }
+    // remember the order on this device so a guest can see the confirmation and track it
+    S.mine = (S.mine || []).filter((x) => x.id !== r.id).concat([{ id: r.id, email }]).slice(-20);
+    S.cart = [];
+    U.forms[F] = null;
+    U.applied = null;
+    U.justPlaced = r.id;
+    try {
+      await Cloud.load();
+    } catch (err) {
+      DB.orders.push(r.order);
+    }
+    save();
+    go("#/checkout");
+  },
+
+  async signIn() {
+    const F = "si", v = formValues(F), e = {};
+    const email = (v.email || "").trim().toLowerCase();
+    if (!EMAIL.test(email)) e.email = "Enter a valid email.";
+    if (!v.pw) e.pw = "Enter your password.";
+    U.errs[F] = e;
+    if (Object.keys(e).length) return rerender();
+    const r = await serverCall(F, "api_signin", { p_email: email, p_pw: v.pw });
+    if (!r) return rerender();
+    S.token = r.token;
+    S.customer = r.email;
+    await Cloud.load().catch(() => {});
+    if (me()) mergeWish(me());
+    U.forms[F] = {};
+    U.forms.co = null;
+    U.pd = {};
+    toast("Welcome back, " + (me() ? me().name.split(" ")[0] : "") + "!");
+    const n = U.next;
+    U.next = null;
+    save();
+    go(n === "checkout" ? "#/checkout" : "#/account");
+  },
+
+  async signUp() {
+    const F = "su", v = formValues(F), e = {};
+    const email = (v.email || "").trim().toLowerCase();
+    if (!NAME.test((v.name || "").trim())) e.name = "Enter your full name (letters only).";
+    if (!EMAIL.test(email)) e.email = "Enter a valid email.";
+    if (!PHONE(v.phone)) e.phone = "Enter a valid phone number (10–15 digits).";
+    if (!STRONG(v.pw)) e.pw = "Use at least 8 characters with a letter and a number.";
+    if (v.pw !== v.pw2) e.pw2 = "Passwords do not match.";
+    U.errs[F] = e;
+    if (Object.keys(e).length) return rerender();
+    const r = await serverCall(F, "api_signup", { p_name: v.name.trim(), p_email: email, p_phone: v.phone.trim(), p_pw: v.pw });
+    if (!r) return rerender();
+    S.token = r.token;
+    S.customer = r.email;
+    await Cloud.load().catch(() => {});
+    if (me()) mergeWish(me());
+    U.forms[F] = {};
+    U.forms.co = null;
+    toast("Account created. Welcome to TIFOSO!");
+    const n = U.next;
+    U.next = null;
+    save();
+    go(n === "checkout" ? "#/checkout" : "#/account");
+  },
+
+  // Forgot password, step 1: the server makes a 6-digit code (shown on screen until email sending is added)
+  async forgot1() {
+    const F = "fp", v = formValues(F), e = {};
+    const email = (v.email || "").trim().toLowerCase();
+    if (!EMAIL.test(email)) e.email = "Enter a valid email.";
+    U.errs[F] = e;
+    if (e.email) return rerender();
+    const r = await serverCall(F, "api_reset_request", { p_email: email });
+    if (!r) return rerender();
+    U.reset = { email, code: r.code };
+    U.forms[F] = { email };
+    toast("Code sent to " + email);
+    rerender();
+  },
+
+  // Forgot password, step 2: the server checks the code and saves the new password
+  async forgot2() {
+    const F = "fp", v = formValues(F), e = {};
+    if (!/^\d{6}$/.test(v.code || "")) e.code = "That code is not correct.";
+    if (!STRONG(v.pw)) e.pw = "Use at least 8 characters with a letter and a number.";
+    if (v.pw !== v.pw2) e.pw2 = "Passwords do not match.";
+    U.errs[F] = e;
+    if (Object.keys(e).length) return rerender();
+    const r = await serverCall(F, "api_reset_confirm", { p_email: U.reset.email, p_code: v.code, p_pw: v.pw });
+    if (!r) return rerender();
+    if (!r.ok) {
+      U.errs[F] = { code: r.error };
+      return rerender();
+    }
+    U.forms.si = { email: U.reset.email };
+    U.reset = null;
+    U.forms[F] = {};
+    U.authTab = "signin";
+    toast("Password updated. Sign in with your new password.");
+    rerender();
+  },
+
+  async changePw() {
+    const F = "pwc", v = formValues(F), e = {};
+    if (!v.cur) e.cur = "Current password is not correct.";
+    if (!STRONG(v.pw)) e.pw = "Use at least 8 characters with a letter and a number.";
+    if (v.pw !== v.pw2) e.pw2 = "Passwords do not match.";
+    U.errs[F] = e;
+    if (Object.keys(e).length) return rerender();
+    const r = await serverCall(F, "api_change_pw", { p_token: S.token, p_cur: v.cur, p_pw: v.pw });
+    if (!r) return rerender();
+    U.forms[F] = {};
+    toast("Password updated");
+    rerender();
+  },
+
+  async trackOrder() {
+    const F = "tr", v = formValues(F), e = {};
+    const id = (v.id || "").trim().toUpperCase();
+    const email = (v.email || "").trim().toLowerCase();
+    if (!/^TF-\d{5}$/.test(id)) e.id = "Order numbers look like TF-10482.";
+    if (!EMAIL.test(email)) e.email = "Enter a valid email.";
+    U.errs[F] = e;
+    if (Object.keys(e).length) {
+      U.trackFound = null;
+      return rerender();
+    }
+    const r = await serverCall(F, "api_track", { p_id: id, p_email: email });
+    if (!r) {
+      U.trackFound = null;
+      return rerender();
+    }
+    S.mine = (S.mine || []).filter((x) => x.id !== id).concat([{ id, email }]).slice(-20);
+    await Cloud.load().catch(() => {});
+    U.trackFound = id;
+    save();
+    rerender();
+  },
+
+  async contact() {
+    const F = "ct", v = formValues(F), e = {};
+    const email = (v.email || "").trim().toLowerCase();
+    if (!NAME.test((v.name || "").trim())) e.name = "Enter your name.";
+    if (!EMAIL.test(email)) e.email = "Enter a valid email.";
+    if ((v.msg || "").trim().length < 10) e.msg = "Please write at least 10 characters.";
+    U.errs[F] = e;
+    if (Object.keys(e).length) return rerender();
+    const r = await serverCall(F, "api_contact", {
+      p_name: v.name.trim(),
+      p_email: email,
+      p_order: (v.order || "").trim().toUpperCase(),
+      p_type: v.type || "Other",
+      p_msg: v.msg.trim(),
+    });
+    if (!r) return rerender();
+    U.forms[F] = null;
+    U.contactDone = r.id;
+    toast("Message sent");
+    Cloud.refresh();
+    rerender();
+  },
+
+  // Staff sign-in, step 1: email and password
+  async staffLogin() {
+    const F = "st", v = formValues(F), e = {};
+    const email = (v.email || "").trim().toLowerCase();
+    if (!EMAIL.test(email)) e.email = "Enter your work email.";
+    if (!v.pw) e.pw = "Enter your password.";
+    U.errs[F] = e;
+    if (Object.keys(e).length) return rerender();
+    const r = await serverCall(F, "api_staff_signin", { p_email: email, p_pw: v.pw });
+    if (!r) return rerender();
+    U.pending2fa = email;
+    U.pendingTok = r.pending;
+    U.staffStep = 2;
+    U.forms[F] = { code: "" };
+    rerender();
+    setTimeout(() => {
+      const c = document.querySelector('[data-k="code"]');
+      if (c) c.focus();
+    }, 30);
+  },
+
+  // Staff sign-in, step 2: the 6-digit code
+  async staff2fa() {
+    const F = "st", v = formValues(F), e = {};
+    if (!/^\d{6}$/.test(v.code || "")) e.code = "Enter the 6-digit code.";
+    U.errs[F] = e;
+    if (e.code) return rerender();
+    const r = await serverCall(F, "api_staff_2fa", { p_pending: U.pendingTok, p_code: v.code });
+    if (!r) return rerender();
+    S.stoken = r.token;
+    S.staff = r.email;
+    await Cloud.load().catch(() => {});
+    U.open = {};
+    U.staffStep = 1;
+    U.pending2fa = null;
+    U.pendingTok = null;
+    U.forms[F] = {};
+    U.addOpen = false;
+    U.inviteOpen = false;
+    save();
+    go("#/panel/overview");
+  },
+
+  async addStaff() {
+    const s = staffMe();
+    if (s.role !== "Admin") return;
+    const F = "ns", v = formValues(F), e = {};
+    const email = (v.email || "").trim().toLowerCase();
+    if (!NAME.test((v.name || "").trim())) e.name = "Enter a name.";
+    if (!EMAIL.test(email)) e.email = "Enter a valid email.";
+    else if (DB.staff.some((x) => x.email === email)) e.email = "Already a staff member.";
+    if (!STRONG(v.pw)) e.pw = "8+ characters with a letter and a number.";
+    U.errs[F] = e;
+    if (Object.keys(e).length) return rerender();
+    const r = await serverCall(F, "api_add_staff", {
+      p_staff: S.stoken,
+      p_name: v.name.trim(),
+      p_email: email,
+      p_role: v.role || "Moderator",
+      p_pw: v.pw,
+    });
+    if (!r) return rerender();
+    U.forms[F] = {};
+    U.inviteOpen = false;
+    toast("Invite sent to " + email);
+    await Cloud.load().catch(() => {});
+    rerender();
+  },
+};
+
+/* ============ BUTTONS THAT TALK TO THE SERVER ============ */
+const RACTIONS = {
+  signOut() {
+    const t = S.token;
+    S.token = null;
+    S.customer = null;
+    U.open = {};
+    U.ticketOpen = false;
+    U.reviewing = null;
+    U.forms = {};
+    U.applied = null;
+    toast("Signed out");
+    Cloud.queue(() => Cloud.rpc("api_signout", { p_token: t }));
+    save();
+    go("#/");
+  },
+
+  staffOut() {
+    logAct("Signed out", "");
+    save(); // send the log entry while still signed in
+    const t = S.stoken;
+    Cloud.queue(() => Cloud.rpc("api_signout", { p_token: t }));
+    S.stoken = null;
+    U.logWho = null;
+    S.staff = null;
+    U.open = {};
+    U.orderFilter = "All";
+    U.ticketFilter = "Open";
+    U.staffStep = 1;
+    U.forms.st = {};
+    U.psq = "";
+    save();
+    go("#/staff");
+  },
+
+  async staffReset(d) {
+    const m = DB.staff.find((x) => x.email === d.id);
+    try {
+      const r = await Cloud.rpc("api_staff_reset_pw", { p_staff: S.stoken, p_email: d.id });
+      toast(`Temporary password for ${m.name}: ${r.temp}`);
+      Cloud.refresh();
+    } catch (err) {
+      toast(err.message);
+    }
+  },
+
+  async resetData() {
+    try {
+      const r = await Cloud.rpc("api_reset_demo", { p_staff: S.stoken });
+      S.stoken = r.token;
+      S.staff = r.email;
+      S.customer = null;
+      S.token = null;
+      S.cart = [];
+      S.wish = [];
+      S.mine = [];
+      U.open = {};
+      U.pd = {};
+      await Cloud.load();
+      toast("Sample data restored");
+      save();
+      render.keepY = true;
+      render();
+    } catch (err) {
+      toast(err.message);
+    }
+  },
+};
+
+// The track page opened with ?id=…&email=… asks the server for that order
+function trackRemote(id, email) {
+  if (trackRemote.busy === id + email) return;
+  trackRemote.busy = id + email;
+  Cloud.rpc("api_track", { p_id: id, p_email: email })
+    .then(() => {
+      S.mine = (S.mine || []).filter((x) => x.id !== id).concat([{ id, email }]).slice(-20);
+      return Cloud.load();
+    })
+    .then(() => {
+      U.trackFound = id;
+      U.errs.tr = {};
+      save();
+      render.keepY = true;
+      render();
+    })
+    .catch((err) => {
+      U.trackFound = null;
+      U.errs.tr = { _: err.message };
+      render.keepY = true;
+      render();
+    });
 }
 
 /* ============ PRODUCT ============ */
@@ -814,7 +1502,7 @@ function accSettings(u){
 function helpHero(eb,title,text){return `<section class="phero"><div class="wrap"><span class="eyebrow">${eb}</span><h1>${title}</h1><p>${text}</p></div></section>`}
 function viewTrack(q,fresh){
  const F='tr';
- if(fresh&&q.id){U.forms[F]={id:q.id,email:q.email||''};if(q.email){const o=DB.orders.find(x=>x.id===q.id.toUpperCase()&&x.email===q.email.toLowerCase());U.trackFound=o?o.id:null;U.errs[F]=o?{}:{_:'No order found with this number and email.'}}}
+ if(fresh&&q.id){U.forms[F]={id:q.id,email:q.email||''};if(q.email){const o=DB.orders.find(x=>x.id===q.id.toUpperCase()&&x.email===q.email.toLowerCase());U.trackFound=o?o.id:null;U.errs[F]=o?{}:{_:'No order found with this number and email.'};if(!o&&REMOTE){U.errs[F]={};trackRemote(q.id.toUpperCase(),q.email.toLowerCase())}}}
  else if(fresh){U.trackFound=null}
  const o=U.trackFound?DB.orders.find(x=>x.id===U.trackFound):null;
  return layout(`${helpHero('Help','Track your order','Enter your order number and email to see where your kit is.')}
@@ -1072,7 +1760,7 @@ const A={
  replyOpen(d){U.open['pt'+d.id]=true;const t=DB.tickets.find(x=>x.id===d.id);const F='rp'+d.id;if(!fv(F,'text')){U.forms[F]={text:`Hi ${t.name.split(' ')[0]}, thanks for getting in touch. `}}rerender();setTimeout(()=>{const e=document.querySelector(`[data-form="${F}"]`);if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length)}},30)},
  advance(d){const s=staffMe();if(!canOrders(s))return;const o=DB.orders.find(x=>x.id===d.id);const next=nextStep(o);if(!next||next==='Shipped')return;o.status=next;o.history.push({s:next,t:nowISO()});
   logAct(next==='Printing'?'Marked order as printing':next==='Delivered'?'Marked order as delivered':'Marked order out for delivery',o.id);toast(`${o.id} is now ${STAFF_LABEL[next]||next}`);rerender()},
- cancelOrder(d){const s=staffMe();if(!canOrders(s))return;const o=DB.orders.find(x=>x.id===d.id);if(o.status!=='Confirmed')return;o.status='Cancelled';o.history.push({s:'Cancelled',t:nowISO()});o.items.forEach(x=>DB.inv[x.pid].stock[x.size]+=x.qty);
+ cancelOrder(d){const s=staffMe();if(!canOrders(s))return;const o=DB.orders.find(x=>x.id===d.id);if(o.status!=='Confirmed')return;o.status='Cancelled';o.history.push({s:'Cancelled',t:nowISO()});if(!REMOTE)o.items.forEach(x=>DB.inv[x.pid].stock[x.size]+=x.qty);
   DB.refunds.unshift({id:'RF-'+DB.seq.refund++,order:o.id,ticket:'',amount:o.total,reason:'order cancelled before printing',status:'Waiting for approval',requestedBy:`${s.name} (${s.role})`,decidedBy:'',t:nowISO()});
   logAct('Cancelled order',o.id);toast(o.id+' cancelled. A refund was sent for approval.');rerender()},
  resolveTicket(d){const t=DB.tickets.find(x=>x.id===d.id);t.status='Resolved';t.resolved=nowISO();logAct('Resolved ticket',t.id);toast(t.id+' resolved');rerender()},
@@ -1221,7 +1909,8 @@ document.addEventListener('input',e=>{const el=e.target;
 document.addEventListener('change',e=>{const el=e.target;
  if(el.dataset.change&&CHANGES[el.dataset.change]){if(el.dataset.form){(U.forms[el.dataset.form]||(U.forms[el.dataset.form]={}))[el.dataset.k]=el.value}CHANGES[el.dataset.change](el.value,el);return}
  if(el.dataset.form&&el.tagName==='SELECT'){(U.forms[el.dataset.form]||(U.forms[el.dataset.form]={}))[el.dataset.k]=el.value;if(['np'].includes(el.dataset.form))rerender()}});
-render();
+if(REMOTE){Object.assign(FORMS,RFORMS);Object.assign(A,RACTIONS)}
+boot();
 </script>
 </body>
 </html>
