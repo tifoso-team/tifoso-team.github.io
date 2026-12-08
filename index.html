@@ -366,6 +366,15 @@ table.t tr:last-child td{border-bottom:0}
  .bars div{grid-template-columns:90px 1fr 60px}
  .rgrid{grid-template-columns:1fr!important}
 }
+.phs{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.pht{position:relative;width:74px}
+.pht img{width:74px;height:88px;object-fit:cover;border-radius:6px;border:1px solid #d9d7d1;display:block;background:#f1f0ec}
+.pht.main img{outline:2px solid #141414;outline-offset:1px}
+.pht .pb{display:flex;justify-content:space-between;margin-top:4px;font-size:11px}
+.pht .pb button{background:none;border:0;padding:0;font:inherit;color:#4a4a48;text-decoration:underline;cursor:pointer}
+.upl{display:inline-flex;align-items:center;justify-content:center;width:74px;height:88px;border:1.5px dashed #9a9893;border-radius:6px;font-size:12px;font-weight:600;color:#4a4a48;cursor:pointer;text-align:center;line-height:1.2;padding:6px}
+.upl:focus-within{outline:2px solid #141414}
+.upl input{position:absolute;width:1px;height:1px;opacity:0}
 </style>
 </head>
 <body>
@@ -374,7 +383,7 @@ table.t tr:last-child td{border-bottom:0}
 <script>window.TIFOSO_CLOUD={"url": "https://dybhstbwpmzmhdiupwdn.supabase.co", "key": "sb_publishable_NMrgxUnfvZnHR7QP-n6xJQ_iyf6WL9-"}</script>
 <script>
 /* ============ DATA ============ */
-const IMG=(n)=>n.includes('.')?n:n+'.jpg';
+const IMG=(n)=>/^(https?:|data:)/.test(n)||n.includes('.')?n:n+'.jpg';
 const SIZES=['XS','S','M','L','XL','XXL'];
 const FLOW=['Confirmed','Printing','Shipped','Out for delivery','Delivered'];
 const CUST_LABEL={Confirmed:'Confirmed',Printing:'Printed',Shipped:'Shipped','Out for delivery':'Out for delivery',Delivered:'Delivered'};
@@ -660,6 +669,8 @@ function viewShop(q,fresh){
 
 /* ============ CLOUD DATABASE ============ */
 const COLLS = ["products", "users", "staff", "orders", "tickets", "reviews", "refunds"];
+// server functions that can write emails (order updates, codes, replies…)
+const MAIL_FNS = ["api_place_order", "api_sync", "api_contact", "api_signup", "api_reset_request", "api_add_staff"];
 
 const Cloud = {
   snap: null, // what the server last sent us, to find changes
@@ -696,7 +707,23 @@ const Cloud = {
       err.status = res.status;
       throw err;
     }
+    if (MAIL_FNS.includes(fn)) Cloud.mail(); // this call may have written emails: send them now
     return data;
+  },
+
+  // Ask the send-email Edge Function to send the emails waiting in tblemail (through the store's Gmail)
+  async mail() {
+    try {
+      const res = await fetch(CLOUD.url.replace(/\/+$/, "") + "/functions/v1/send-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await res.json().catch(() => ({}));
+      return res.ok ? data : { ok: false, error: data.error || "Email service error " + res.status };
+    } catch (e) {
+      return { ok: false, error: "Could not reach the email service." };
+    }
   },
 
   keyOf(coll, x) {
@@ -1173,6 +1200,10 @@ const RFORMS = {
     if (Object.keys(e).length) return rerender();
     const r = await serverCall(F, "api_staff_signin", { p_email: email, p_pw: v.pw });
     if (!r) return rerender();
+    // the 6-digit code is emailed: send it now and tell the person where to look
+    const m = await Cloud.mail();
+    U.codeInbox = r.inbox;
+    U.codeMailError = m && m.ok === false ? m.error : "";
     U.pending2fa = email;
     U.pendingTok = r.pending;
     U.staffStep = 2;
@@ -1440,7 +1471,7 @@ function viewAuth(q,fresh){
  const tabs=t==='forgot'?'':`<div class="toggle" role="tablist" style="margin-bottom:22px">${[['signin','Sign in'],['signup','Create account']].map(([k,l])=>`<button role="tab" aria-selected="${t===k}" class="${t===k?'on':''}" data-a="authTab" data-v="${k}">${l}</button>`).join('')}</div>`;
  if(t==='signin'){const F='si';body=`<form data-f="signIn" novalidate><div style="display:grid;gap:14px"><label class="f">Email<input class="in" type="email" data-form="${F}" data-k="email" value="${esc(fv(F,'email'))}" autocomplete="email">${errOf(F,'email')}</label><label class="f">Password<input class="in" type="password" data-form="${F}" data-k="pw" value="${esc(fv(F,'pw'))}" autocomplete="current-password">${errOf(F,'pw')}</label>${errOf(F,'_')}<button class="btn block" type="submit">Sign in</button><button type="button" class="link small" style="justify-self:start" data-a="authTab" data-v="forgot">Forgot password?</button></div></form><p class="small muted" style="margin-top:18px">New to TIFOSO? <button class="link small" data-a="authTab" data-v="signup">Create an account</button></p><p class="xs muted">Test customer: arif@gmail.com / Arif@1234</p>`}
  if(t==='signup'){const F='su';body=`<form data-f="signUp" novalidate><div style="display:grid;gap:14px"><label class="f">Full name<input class="in" data-form="${F}" data-k="name" value="${esc(fv(F,'name'))}" autocomplete="name">${errOf(F,'name')}</label><label class="f">Email<input class="in" type="email" data-form="${F}" data-k="email" value="${esc(fv(F,'email'))}" autocomplete="email">${errOf(F,'email')}</label><label class="f">Phone<input class="in" type="tel" data-form="${F}" data-k="phone" value="${esc(fv(F,'phone'))}" placeholder="+8801XXXXXXXXX">${errOf(F,'phone')}</label><label class="f">Password<input class="in" type="password" data-form="${F}" data-k="pw" value="${esc(fv(F,'pw'))}" autocomplete="new-password"><span class="xs muted" style="font-weight:400">At least 8 characters, with a letter and a number.</span>${errOf(F,'pw')}</label><label class="f">Confirm password<input class="in" type="password" data-form="${F}" data-k="pw2" value="${esc(fv(F,'pw2'))}" autocomplete="new-password">${errOf(F,'pw2')}</label><button class="btn block" type="submit">Create account</button></div></form><p class="small muted" style="margin-top:18px">Already have an account? <button class="link small" data-a="authTab" data-v="signin">Sign in</button></p>`}
- if(t==='forgot'){const F='fp';const r=U.reset;body=`<h2 style="font-size:22px;margin-bottom:6px">Reset your password</h2>${!r?`<p class="small muted">Enter your account email and we will send you a 6-digit code.</p><form data-f="forgot1" novalidate><div style="display:grid;gap:14px"><label class="f">Email<input class="in" type="email" data-form="${F}" data-k="email" value="${esc(fv(F,'email'))}">${errOf(F,'email')}</label><button class="btn block" type="submit">Send code</button></div></form>`:`<p class="small muted">We sent a code to <b>${esc(r.email)}</b>. (Demo code: ${r.code})</p><form data-f="forgot2" novalidate><div style="display:grid;gap:14px"><label class="f">6-digit code<input class="in" inputmode="numeric" maxlength="6" data-form="${F}" data-k="code" value="${esc(fv(F,'code'))}">${errOf(F,'code')}</label><label class="f">New password<input class="in" type="password" data-form="${F}" data-k="pw" value="${esc(fv(F,'pw'))}" autocomplete="new-password">${errOf(F,'pw')}</label><label class="f">Confirm new password<input class="in" type="password" data-form="${F}" data-k="pw2" value="${esc(fv(F,'pw2'))}" autocomplete="new-password">${errOf(F,'pw2')}</label><button class="btn block" type="submit">Set new password</button></div></form>`}<p class="small" style="margin-top:16px"><button class="link small" data-a="authTab" data-v="signin">← Back to sign in</button></p>`}
+ if(t==='forgot'){const F='fp';const r=U.reset;body=`<h2 style="font-size:22px;margin-bottom:6px">Reset your password</h2>${!r?`<p class="small muted">Enter your account email and we will send you a 6-digit code.</p><form data-f="forgot1" novalidate><div style="display:grid;gap:14px"><label class="f">Email<input class="in" type="email" data-form="${F}" data-k="email" value="${esc(fv(F,'email'))}">${errOf(F,'email')}</label><button class="btn block" type="submit">Send code</button></div></form>`:`<p class="small muted">${r.code?`<b>${esc(r.email)}</b> is a sample account with a made-up inbox, so here is its code: <b>${r.code}</b>`:`We emailed a 6-digit code to <b>${esc(r.email)}</b>. Check your inbox and spam folder.`}</p><form data-f="forgot2" novalidate><div style="display:grid;gap:14px"><label class="f">6-digit code<input class="in" inputmode="numeric" maxlength="6" data-form="${F}" data-k="code" value="${esc(fv(F,'code'))}">${errOf(F,'code')}</label><label class="f">New password<input class="in" type="password" data-form="${F}" data-k="pw" value="${esc(fv(F,'pw'))}" autocomplete="new-password">${errOf(F,'pw')}</label><label class="f">Confirm new password<input class="in" type="password" data-form="${F}" data-k="pw2" value="${esc(fv(F,'pw2'))}" autocomplete="new-password">${errOf(F,'pw2')}</label><button class="btn block" type="submit">Set new password</button></div></form>`}<p class="small" style="margin-top:16px"><button class="link small" data-a="authTab" data-v="signin">← Back to sign in</button></p>`}
  return layout(`<div class="wrap" style="max-width:460px;padding:48px 28px 72px"><span class="eyebrow">My account</span><h1 style="font-size:34px;font-weight:700;margin:8px 0 22px">${t==='signup'?'Create your account':t==='forgot'?'Forgot password':'Welcome back'}</h1>${tabs}${body}</div>`,'account');
 }
 const ATABS=[['overview','Overview'],['orders','Orders'],['returns','Returns'],['support','Support'],['wishlist','Wishlist'],['addresses','Addresses'],['settings','Settings']];
@@ -1539,7 +1570,7 @@ function viewSize(){
 const TEST_STAFF=[['Admin','admin@tifoso.store','Admin@1234'],['Moderator','tania@tifoso.store','Tania@1234'],['Accountant','rafiq@tifoso.store','Rafiq@1234'],['Auditor','nusrat@tifoso.store','Nusrat@1234']];
 function viewStaffLogin(){
  const F='st';const step2=U.staffStep===2&&U.pending2fa;
- const form=step2?`<div class="xs muted">Step 2 of 2</div><h1>Enter your code</h1><p class="small muted" style="margin:-8px 0 16px">Open your authenticator app and type the 6-digit code for ${esc(U.pending2fa)}.</p><form data-f="staff2fa" novalidate><label class="f">6-digit code<input class="in" inputmode="numeric" maxlength="6" data-form="${F}" data-k="code" value="${esc(fv(F,'code'))}" autocomplete="one-time-code">${errOf(F,'code')}</label><button class="btn block" style="margin-top:14px" type="submit">Verify and sign in</button></form><p class="xs muted" style="margin-top:12px">Test code: 246810 · <button class="link xs" data-a="staffBack">Use another account</button></p>`
+ const form=step2?`<div class="xs muted">Step 2 of 2</div><h1>Enter your code</h1><p class="small muted" style="margin:-8px 0 16px">${REMOTE?(U.codeMailError?`We could not email the code: ${esc(U.codeMailError)}`:`We emailed a 6-digit code for ${esc(U.pending2fa)} to ${U.codeInbox==='own'?'that address':'the TIFOSO staff inbox'}. It works for 10 minutes.`):`Open your authenticator app and type the 6-digit code for ${esc(U.pending2fa)}.`}</p><form data-f="staff2fa" novalidate><label class="f">6-digit code<input class="in" inputmode="numeric" maxlength="6" data-form="${F}" data-k="code" value="${esc(fv(F,'code'))}" autocomplete="one-time-code">${errOf(F,'code')}</label><button class="btn block" style="margin-top:14px" type="submit">Verify and sign in</button></form><p class="xs muted" style="margin-top:12px">${REMOTE?'':'Test code: 246810 · '}<button class="link xs" data-a="staffBack">Use another account</button></p>`
  :`<div class="xs muted">Step 1 of 2</div><h1>Sign in to the staff panel</h1><form data-f="staffLogin" autocomplete="off" novalidate><div style="display:grid;gap:14px"><label class="f">Work email<input class="in" type="text" inputmode="email" name="tifoso-staff-id" data-form="${F}" data-k="email" value="${esc(fv(F,'email'))}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="name@tifoso.store">${errOf(F,'email')}</label><label class="f">Password<input class="in" type="password" name="tifoso-staff-key" data-form="${F}" data-k="pw" value="${esc(fv(F,'pw'))}" autocomplete="new-password">${errOf(F,'pw')}</label>${errOf(F,'_')}<button class="btn block" type="submit">Continue</button></div></form>
  <button class="link xs" style="margin-top:14px" data-a="staffForgot">Forgot password?</button>${U.staffForgot?`<div class="note xs" style="margin-top:8px">Staff passwords are reset by the Admin from Staff &amp; roles. Ask the store owner at admin@tifoso.store.</div>`:''}
  <div style="border-top:1px solid #e4e2dd;margin-top:18px;padding-top:14px" class="xs muted">Customers sign in on the <a href="#/account">store</a>. This page is for Admin, Moderator, Accountant and Auditor accounts.</div>
@@ -1614,13 +1645,16 @@ function pProducts(s){
  const A=U.addOpen&&admin?addProductForm():'';
  return {actions:`<button class="btn ghost sm" data-a="exportCsv" data-v="products">Export CSV</button>`,html:`${A}<div class="panel"><div class="ph2"><span class="small muted">${prods().length} products · ${low.length} low on stock</span>${admin&&!U.addOpen?'<button class="btn sm" data-a="addOpen">Add product</button>':''}</div><div class="tw"><table class="t"><thead><tr><th>Product</th><th>Fan / Player</th><th>Stock</th><th>Status</th><th></th></tr></thead><tbody>${prods().map(p=>{const iv=DB.inv[p.id];const open=U.open['pp'+p.id];const F='pe'+p.id;const tot=stockTotal(p.id);
  return `<tr id="prod-${p.id}"><td><div style="display:flex;gap:10px;align-items:center"><img src="${IMG(p.imgs[0])}" alt="" style="width:30px;height:36px;object-fit:cover;border-radius:3px"><div><b>${esc(p.title.replace(/ Jersey$/,''))}</b><div class="xs muted">${p.col} · ${p.kit}</div></div></div></td><td>${p.retro?money(iv.fan):`${money(iv.fan)} / ${money(iv.player)}`}${iv.sale?`<div class="xs" style="color:#c41e1a">Sale ${money(iv.sale.fan)}${p.retro?'':' / '+money(iv.sale.player)}</div>`:''}</td><td>${tot<=8?`<span class="low">${tot} · low</span>`:`<b>${tot}</b>`}</td><td>${iv.status}</td><td>${admin?`<button class="link xs" data-a="toggle" data-v="pp${p.id}" aria-expanded="${!!open}">${open?'Close':'Edit'}</button>`:''}</td></tr>
- ${open&&admin?`<tr><td colspan="5" class="det"><form data-f="saveProduct" data-id="${p.id}" novalidate><div class="acts" style="align-items:flex-end;gap:10px"><label class="f">${p.retro?'Price':'Fan price'}<input class="in" style="width:80px;height:34px" data-form="${F}" data-k="fan" value="${esc(fv(F,'fan',iv.fan))}"></label>${p.retro?'':`<label class="f">Player Edition<input class="in" style="width:80px;height:34px" data-form="${F}" data-k="player" value="${esc(fv(F,'player',iv.player))}"></label>`}<label class="f">Sale price (blank = none)<input class="in" style="width:110px;height:34px" data-form="${F}" data-k="sale" value="${esc(fv(F,'sale',iv.sale?iv.sale.fan:''))}"></label>${SIZES.map(z=>`<label class="f">${z}<input class="in" style="width:52px;height:34px" inputmode="numeric" data-form="${F}" data-k="s_${z}" value="${esc(fv(F,'s_'+z,iv.stock[z]))}"></label>`).join('')}<label class="f">Status<select class="sel in" style="width:90px;height:34px" data-form="${F}" data-k="status">${['Live','Draft'].map(x=>`<option ${fv(F,'status',iv.status)===x?'selected':''}>${x}</option>`).join('')}</select></label><button class="btn sm" type="submit">Save</button></div>${errOf(F,'_')}</form></td></tr>`:''}`}).join('')}</tbody></table></div></div>`};
+ ${open&&admin?`<tr><td colspan="5" class="det"><form data-f="saveProduct" data-id="${p.id}" novalidate><div class="acts" style="align-items:flex-end;gap:10px"><label class="f">${p.retro?'Price':'Fan price'}<input class="in" style="width:80px;height:34px" data-form="${F}" data-k="fan" value="${esc(fv(F,'fan',iv.fan))}"></label>${p.retro?'':`<label class="f">Player Edition<input class="in" style="width:80px;height:34px" data-form="${F}" data-k="player" value="${esc(fv(F,'player',iv.player))}"></label>`}<label class="f">Sale price (blank = none)<input class="in" style="width:110px;height:34px" data-form="${F}" data-k="sale" value="${esc(fv(F,'sale',iv.sale?iv.sale.fan:''))}"></label>${SIZES.map(z=>`<label class="f">${z}<input class="in" style="width:52px;height:34px" inputmode="numeric" data-form="${F}" data-k="s_${z}" value="${esc(fv(F,'s_'+z,iv.stock[z]))}"></label>`).join('')}<label class="f">Status<select class="sel in" style="width:90px;height:34px" data-form="${F}" data-k="status">${['Live','Draft'].map(x=>`<option ${fv(F,'status',iv.status)===x?'selected':''}>${x}</option>`).join('')}</select></label><button class="btn sm" type="submit">Save</button></div>${errOf(F,'_')}<div class="f" style="margin-top:14px">Photos · first one is shown in the shop${photoStrip(p.imgs,p.id,true)}</div></form></td></tr>`:''}`}).join('')}</tbody></table></div></div>`};
+}
+function photoStrip(list,target,canEdit){
+ return `<div class="phs">${list.map((u,i)=>`<div class="pht ${i===0?'main':''}"><img src="${esc(IMG(u))}" alt="Photo ${i+1}${i===0?' (main)':''}"><div class="pb">${i===0?'<span class="xs muted">Main</span>':(canEdit?`<button type="button" data-a="photoMain" data-id="${target}" data-v="${i}">Main</button>`:'')}${canEdit&&list.length>1?`<button type="button" data-a="photoDel" data-id="${target}" data-v="${i}" aria-label="Remove photo ${i+1}">Remove</button>`:''}</div></div>`).join('')}${canEdit&&list.length<8?`<label class="upl">${U.uploading===target?'Uploading…':'+ Upload photo'}<input type="file" accept="image/jpeg,image/png,image/webp" data-change="photoAdd" data-id="${target}" aria-label="Upload a photo"></label>`:''}</div>`;
 }
 function addProductForm(){
  const F='np';const f=U.forms[F]||(U.forms[F]={title:'',team:'',col:'Clubs',kit:'Home',fan:'89',player:'129',img:IMAGES[0],stock:'5',status:'Draft'});
  const inp=(k,l,w)=>`<label class="f">${l}<input class="in" style="height:36px;${w?'width:'+w+'px':''}" data-form="${F}" data-k="${k}" value="${esc(f[k])}">${errOf(F,k)}</label>`;
  const sel=(k,l,opts)=>`<label class="f">${l}<select class="sel in" style="height:36px" data-form="${F}" data-k="${k}">${opts.map(o=>`<option ${f[k]===o?'selected':''}>${o}</option>`).join('')}</select></label>`;
- return `<form class="panel" style="padding:16px" data-f="addProduct" novalidate><h3 style="font-size:15px;margin-bottom:12px">Add product</h3><div class="fg" style="grid-template-columns:2fr 1fr 1fr 1fr">${inp('title','Product name')}${inp('team','Club or country')}${sel('col','Collection',['Clubs','National teams','Retro'])}${sel('kit','Kit type',['Home','Away','Special edition'])}${inp('fan',f.col==='Retro'?'Price':'Fan price')}${f.col==='Retro'?'<span></span>':inp('player','Player Edition price')}${inp('stock','Stock per size')}${sel('status','Status',['Draft','Live'])}<label class="f full">Photo<select class="sel in" style="height:36px" data-form="${F}" data-k="img">${IMAGES.map(i=>`<option value="${i}" ${f.img===i?'selected':''}>${i}.jpg</option>`).join('')}</select></label></div>${errOf(F,'_')}<div class="acts" style="margin-top:14px"><button class="btn sm" type="submit">Save product</button><button class="btn ghost sm" type="button" data-a="addClose">Cancel</button></div></form>`;
+ return `<form class="panel" style="padding:16px" data-f="addProduct" novalidate><h3 style="font-size:15px;margin-bottom:12px">Add product</h3><div class="fg" style="grid-template-columns:2fr 1fr 1fr 1fr">${inp('title','Product name')}${inp('team','Club or country')}${sel('col','Collection',['Clubs','National teams','Retro'])}${sel('kit','Kit type',['Home','Away','Special edition'])}${inp('fan',f.col==='Retro'?'Price':'Fan price')}${f.col==='Retro'?'<span></span>':inp('player','Player Edition price')}${inp('stock','Stock per size')}${sel('status','Status',['Draft','Live'])}<div class="f full">Photos (first one is the main photo)${photoStrip(f.photos||[],'np',true)}<label class="f" style="font-weight:500;margin-top:6px">${(f.photos||[]).length?'Sample photo is not used when you upload':'No upload? Use a sample photo'}<select class="sel in" style="height:36px;max-width:320px" data-form="${F}" data-k="img">${IMAGES.map(i=>`<option value="${i}" ${f.img===i?'selected':''}>${i}.jpg</option>`).join('')}</select></label></div></div>${errOf(F,'_')}<div class="acts" style="margin-top:14px"><button class="btn sm" type="submit">Save product</button><button class="btn ghost sm" type="button" data-a="addClose">Cancel</button></div></form>`;
 }
 function pTickets(s){
  const can=s.role==='Admin'||s.role==='Moderator';
@@ -1708,6 +1742,12 @@ function rerender(){render.keepY=true;save();render()}
 function mergeWish(u){u.wish=u.wish||[];(S.wish||[]).forEach(id=>{if(!u.wish.includes(id))u.wish.push(id)});S.wish=[]}
 function csvDownload(name,rows){const csv=rows.map(r=>r.map(c=>`"${String(c==null?'':c).replace(/"/g,'""')}"`).join(',')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=name;document.body.appendChild(a);a.click();a.remove()}
 const A={
+ photoMain(d){const s=staffMe();if(s.role!=='Admin')return;const i=+d.v;
+  if(d.id==='np'){const f=U.forms.np;f.photos=[f.photos[i],...f.photos.filter((_,j)=>j!==i)];rerender();return}
+  const p=pby(d.id);p.imgs=[p.imgs[i],...p.imgs.filter((_,j)=>j!==i)];logAct('Changed main photo',p.title);toast('Main photo changed');rerender()},
+ photoDel(d){const s=staffMe();if(s.role!=='Admin')return;const i=+d.v;
+  if(d.id==='np'){const f=U.forms.np;f.photos=f.photos.filter((_,j)=>j!==i);rerender();return}
+  const p=pby(d.id);if(p.imgs.length<2)return;p.imgs=p.imgs.filter((_,j)=>j!==i);logAct('Removed product photo',p.title);toast('Photo removed');rerender()},
  toggleSearch(){U.searchOpen=!U.searchOpen;rerender();if(U.searchOpen){const i=document.querySelector('[data-form="ss"]');if(i)i.focus()}},
  wish(d){const w=wishList();const i=w.indexOf(d.id);if(i>=0){w.splice(i,1);toast('Removed from your wishlist')}else{w.push(d.id);toast(me()?'Saved to your wishlist':'Saved. Sign in to keep your wishlist on every device.')}rerender()},
  shopEd(d){U.shop.ed=d.v;rerender()},
@@ -1875,7 +1915,7 @@ const FORMS={
   if(!(fan>0)||(v.col!=='Retro'&&!(pl>0)))e._='Prices must be positive numbers.';else if(!(st>=0))e._='Stock must be a whole number.';
   U.errs[F]=e;if(Object.keys(e).length){rerender();return}
   const id='np'+DB.seq.product++;const retro=v.col==='Retro';
-  DB.products.push({id,title:v.title.trim(),team:v.team.trim(),col:v.col,kit:v.kit,imgs:[v.img],color:'#333',ink:'#fff',isNew:!retro,retro});
+  DB.products.push({id,title:v.title.trim(),team:v.team.trim(),col:v.col,kit:v.kit,imgs:(v.photos&&v.photos.length)?v.photos.slice():[v.img],color:'#333',ink:'#fff',isNew:!retro,retro});
   DB.inv[id]={fan,player:pl,sale:null,status:v.status,stock:Object.fromEntries(SIZES.map(z=>[z,st]))};
   logAct('Added product',v.title.trim()+' · '+v.status);U.addOpen=false;U.forms[F]=null;toast(`${v.title.trim()} added as ${v.status}`);rerender()},
  staffReply(f){const s=staffMe();const id=f.dataset.id,F='rp'+id,v=U.forms[F]||{},e={};if((v.text||'').trim().length<5)e.text='Write a reply first.';U.errs[F]=e;if(e.text){rerender();return}
@@ -1886,7 +1926,36 @@ const FORMS={
   U.errs[F]=e;if(Object.keys(e).length){rerender();return}
   DB.staff.push({name:v.name.trim(),email,role:v.role||'Moderator',pw:hashPw(v.pw),active:true,last:null});logAct('Invited staff',`${v.name.trim()} · ${v.role||'Moderator'}`);U.forms[F]={};U.inviteOpen=false;toast('Invite sent to '+email);rerender()},
 };
+// Admin photo upload: shrink the picture in the browser, then store it
+// (live: Supabase Storage through an upload ticket; offline: kept on this device)
+async function shrinkPhoto(file,max){
+ const bmp=await createImageBitmap(file);const k=Math.min(1,max/Math.max(bmp.width,bmp.height));
+ const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+ c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+ return new Promise(res=>c.toBlob(b=>res({blob:b,dataUrl:c.toDataURL('image/jpeg',0.8)}),'image/jpeg',0.85));
+}
+async function uploadPhoto(file){
+ if(!file)throw new Error('Choose a photo first.');
+ if(!/^image\/(jpeg|png|webp)$/.test(file.type))throw new Error('Use a JPG, PNG or WebP photo.');
+ if(file.size>15*1024*1024)throw new Error('That photo is over 15 MB. Choose a smaller one.');
+ const s=await shrinkPhoto(file,REMOTE?1400:700);
+ if(!REMOTE)return s.dataUrl;
+ const t=await Cloud.rpc('api_upload_ticket',{p_staff:S.stoken});
+ const name=t.ticket+'/'+Date.now().toString(36)+Math.random().toString(36).slice(2,8)+'.jpg';
+ const h={'Content-Type':'image/jpeg',apikey:CLOUD.key,'x-upsert':'false'};if(/^eyJ/.test(CLOUD.key))h.Authorization='Bearer '+CLOUD.key;
+ let r;try{r=await fetch(CLOUD.url.replace(/\/+$/,'')+'/storage/v1/object/products/'+name,{method:'POST',headers:h,body:s.blob})}catch(e){throw new Error('Upload failed. Check your internet connection.')}
+ if(!r.ok)throw new Error('Upload failed ('+r.status+'). Please try again.');
+ return CLOUD.url.replace(/\/+$/,'')+'/storage/v1/object/public/products/'+name;
+}
 const CHANGES={
+ async photoAdd(v,el){const s=staffMe();if(!s||s.role!=='Admin')return;const target=el.dataset.id,file=el.files&&el.files[0];if(!file)return;
+  U.uploading=target;rerender();
+  try{const url=await uploadPhoto(file);
+   if(target==='np'){const f=U.forms.np||(U.forms.np={});f.photos=(f.photos||[]).concat([url])}
+   else{const p=pby(target);p.imgs=p.imgs.concat([url]);logAct('Added product photo',p.title)}
+   toast('Photo uploaded')}
+  catch(err){toast(err.message)}
+  U.uploading=null;rerender()},
  shopToggle(v,el){const g=U.shop[el.dataset.g];const i=g.indexOf(v);if(el.checked&&i<0)g.push(v);if(!el.checked&&i>=0)g.splice(i,1);if(el.dataset.g==='cols')U.shop.sale=U.shop.sale;rerender()},
  shopSale(v,el){U.shop.sale=el.checked;rerender()},
  shopSort(v){U.shop.sort=v;rerender()},
